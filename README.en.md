@@ -11,11 +11,12 @@ A **diary / narrative memory** plugin for companion agents. It does not store an
 ## Install
 
 ```sh
-dsh plugin --profile <your-profile> add "https://github.com/fanyingnie2163663/dsh-whale-journal/releases/download/v0.1.3/dsh-whale-journal-0.1.3.tgz"
+dsh plugin --profile <your-profile> add dsh-whale-journal
 ```
 
-Restart DSH; `dsh --profile <your-profile> --dump-config | grep whale` should show it. This is a prebuilt
-tarball — no local build step. Point `transcriptDir` at your message archive so `journal_digest` / `journal_audit` have material.
+Restart DSH; `dsh --profile <your-profile> --dump-config | grep whale` should show it. A prebuilt tarball is
+also attached to each [Release](https://github.com/fanyingnie2163663/dsh-whale-journal/releases/latest) if you
+prefer not to use npm. Point `transcriptDir` at your message archive so `journal_digest` / `journal_audit` have material.
 
 
 ## What it is / is not

@@ -14,11 +14,11 @@
 ## 装一下
 
 ```sh
-dsh plugin --profile <你的 profile> add "https://github.com/fanyingnie2163663/dsh-whale-journal/releases/download/v0.1.3/dsh-whale-journal-0.1.3.tgz"
+dsh plugin --profile <你的 profile> add dsh-whale-journal
 ```
 
 重启 DSH 生效，`dsh --profile <你的 profile> --dump-config | grep whale` 能看到就装上了。
-这是预构建包，不需要本地编译；升级时换新版本的同名 tarball 再装一次。
+不想用 npm 的话，也可以直接装 [Release 里的预构建包](https://github.com/fanyingnie2163663/dsh-whale-journal/releases/latest)。
 
 装完在 `cordis.yml` 里给它配一个 `transcriptDir`（消息归档目录），`journal_digest` 和 `journal_audit` 才有素材。
 
