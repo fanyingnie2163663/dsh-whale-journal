@@ -111,6 +111,81 @@ try {
     try { buildDigest({ transcriptDir: '', scope: GROUP }); } catch { threw = true; }
     ok(threw, '未配置 transcriptDir 时抛错');
   }
+  console.log('\n## date 校验（路径穿越防护）');
+  {
+    let error = null;
+    try { readTranscriptDay(dir, '../../secret'); } catch (e) { error = e; }
+    ok(error !== null && /date 必须是 YYYY-MM-DD/.test(error.message), 'readTranscriptDay 拒绝非法 date');
+
+    error = null;
+    try { buildDigest({ transcriptDir: dir, scope: GROUP, date: '../../secret' }); } catch (e) { error = e; }
+    ok(error !== null && /date 必须是 YYYY-MM-DD/.test(error.message), 'buildDigest 拒绝非法 date');
+    ok(!(error?.message ?? '').includes('../'), '错误信息不回显原始穿越输入');
+
+    // 在 transcriptDir 外放一个真文件：旧实现能用 ../ 读到它。
+    const outside = path.join(dir, '..', 'journal-secret-' + process.pid + '.jsonl');
+    fs.writeFileSync(outside, JSON.stringify({ seq: 1, scope: GROUP, sender: '阿宁', text: 'SECRET_TOKEN', isSelf: false }) + '\n', 'utf8');
+    let leaked = false;
+    try {
+      const trapped = buildDigest({ transcriptDir: dir, scope: GROUP, date: '../journal-secret-' + process.pid });
+      leaked = typeof trapped.text === 'string' && trapped.text.includes('SECRET_TOKEN');
+    } catch {
+      // 预期：非法 date 抛错
+    }
+    fs.rmSync(outside, { force: true });
+    ok(leaked === false, '无法用 ../ 读到 transcriptDir 外的同名 jsonl');
+  }
+
+  console.log('\n## scope 严格匹配');
+  {
+    fs.writeFileSync(path.join(dir, '2026-10-29.jsonl'), [
+      JSON.stringify({ seq: 1, ts: base, scope: GROUP, sender: '阿宁', text: '群里的消息', isSelf: false }),
+      JSON.stringify({ seq: 2, ts: base + 1, scope: PRIVATE, sender: '阿宁', text: '私聊的消息', isSelf: false }),
+      JSON.stringify({ seq: 3, ts: base + 2, sender: '阿宁', text: '没写 scope 的消息', isSelf: false })
+    ].join('\n') + '\n', 'utf8');
+    const d = buildDigest({ transcriptDir: dir, scope: GROUP, date: '2026-10-29' });
+    ok(d.stats.messages === 1, '只算严格匹配 scope 的消息');
+    ok(d.stats.skippedNoScope === 1, 'stats 记录缺 scope 条数');
+    ok(d.text.includes('群里的消息'), '本 scope 消息仍在');
+    ok(!d.text.includes('私聊的消息'), '其它 scope 不串号');
+    ok(!d.text.includes('没写 scope 的消息'), '缺 scope 的消息不再串进任意 scope');
+    ok(d.text.includes('1 条缺 scope 已跳过'), 'text 里显式提示缺 scope 跳过');
+
+    const direct = formatDigest({
+      date: '2026-10-29',
+      scope: GROUP,
+      messages: [{ seq: 1, ts: base, sender: '阿宁', text: '只有一条', scope: GROUP }],
+      skippedNoScope: 2
+    });
+    ok(direct.stats.skippedNoScope === 2 && direct.text.includes('2 条缺 scope 已跳过'), 'formatDigest 透传 skippedNoScope');
+
+    fs.writeFileSync(path.join(dir, '2026-10-28.jsonl'), JSON.stringify({ seq: 1, ts: base, sender: '阿宁', text: '只有没 scope 的' }) + '\n', 'utf8');
+    const empty = buildDigest({ transcriptDir: dir, scope: GROUP, date: '2026-10-28' });
+    ok(empty.empty === true && empty.stats.skippedNoScope === 1, '只有缺 scope 消息时返回 empty 并统计出来');
+    ok(empty.hint.includes('缺 scope 已跳过'), '空天 hint 里点出缺 scope');
+  }
+
+  console.log('\n## 不泄露 userId');
+  {
+    fs.writeFileSync(path.join(dir, '2026-10-27.jsonl'), [
+      JSON.stringify({ seq: 1, ts: base, scope: GROUP, userId: '10001', text: '没写发送者的消息', images: ['C:/photos/a.jpg'] }),
+      JSON.stringify({ seq: 2, ts: base + 1, scope: GROUP, userId: '10002', isSelf: true, text: '我自己的消息' })
+    ].join('\n') + '\n', 'utf8');
+    const anon = buildDigest({ transcriptDir: dir, scope: GROUP, date: '2026-10-27' });
+    ok(anon.text.includes('没写发送者的消息'), '缺 sender 的消息仍能进素材');
+    ok(!anon.text.includes('10001'), '缺 sender 时 digest 文本不包含 userId（可能是 QQ 号）');
+    ok(anon.text.includes('未知'), '缺 sender 用「未知」占位');
+    ok(anon.photos.length === 1 && anon.photos[0].from === '未知', '照片候选的 from 也不回退到 userId');
+  }
+
+  console.log('\n## emoji 截断');
+  {
+    const many = [{ seq: 1, ts: base, scope: GROUP, sender: '阿宁', text: '😀'.repeat(200), isSelf: false }];
+    const d = formatDigest({ date: '2026-11-01', scope: GROUP, messages: many });
+    ok((d.text.match(/😀/gu) ?? []).length === 200, 'clean 按 code point 截断，不拆 emoji');
+    const zero = formatDigest({ date: '2026-11-01', scope: GROUP, messages: many, maxChars: 0 });
+    ok(zero.stats.included === 0, 'maxChars=0 运行时兜底（不会无限循环）');
+  }
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
 }

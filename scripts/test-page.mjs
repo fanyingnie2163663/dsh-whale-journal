@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { writeEntry } from '../lib/store.js';
-import { listDays, buildDay } from '../lib/page.js';
+import { listDays, buildDay, DAY_MAX_ENTRIES } from '../lib/page.js';
 
 let pass = 0;
 let fail = 0;
@@ -42,6 +42,16 @@ try {
     let threw = false;
     try { buildDay(dir, { date: '2026/11/02' }); } catch { threw = true; }
     ok(threw, '非法 date 抛错');
+  }
+
+  console.log('\n## 单日上限');
+  {
+    // 多个 scope 放大单日条数时，响应也要 clamp 住。
+    for (let i = 0; i < DAY_MAX_ENTRIES + 1; i += 1) {
+      writeEntry(dir, { text: '条目 ' + i, scope: 's' + i, date: '2026-11-03' }, { now: 10 + i });
+    }
+    const day = buildDay(dir, { date: '2026-11-03' });
+    ok(day.entries.length === DAY_MAX_ENTRIES, '单日条目数 clamp 到 ' + DAY_MAX_ENTRIES);
   }
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });

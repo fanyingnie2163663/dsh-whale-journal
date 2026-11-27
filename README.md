@@ -7,7 +7,7 @@
 给陪伴型 agent 的**日记 / 叙事记忆**插件。它不是再存一份聊天记录，而是让 agent 每天写几句「自己视角」的话，
 每句话尽量能回指到当天的消息；句子旁边可以有一笔简笔画、一张照片。
 
-![日记页](https://cdn.jsdelivr.net/gh/fanyingnie2163663/dsh-whale-journal@main/docs/images/journal-page.png)
+![日记页](https://cdn.jsdelivr.net/gh/fanyingnie2163663/dsh-whale-journal@v0.1.4/docs/images/journal-page.png)
 
 <sub>只读的 `/journal` 页面。图里的日记是 `scripts/preview-page.mjs` 生成的合成数据，不是真实聊天。</sub>
 
@@ -29,7 +29,7 @@ dsh plugin --profile <你的 profile> add dsh-whale-journal
 ```sh
 git clone https://github.com/fanyingnie2163663/dsh-whale-journal
 cd dsh-whale-journal
-npm test                      # 全套单测，不联网
+npm test                      # 全套单测（scripts/test-all.mjs 汇总），不联网
 node scripts/preview-page.mjs # 起 /journal 页面，用合成日记 + 简笔画 + 照片
 ```
 
@@ -41,7 +41,7 @@ node scripts/preview-page.mjs # 起 /journal 页面，用合成日记 + 简笔�
 - **不是**：不调用模型、不联网、不自动写、不替 agent 决定写什么；也不参与人设 / prompt 注入。
 - **和「事实卡」分开**：事实卡记事（谁是谁、答应过什么），日记记视角（今天注意到什么、明天想做什么）。
 
-## 工具
+## 工具（7 个）
 
 | 工具 | 作用 | 写？ |
 |---|---|---|
@@ -60,6 +60,7 @@ node scripts/preview-page.mjs # 起 /journal 页面，用合成日记 + 简笔�
 Web profile 里会挂一个只读页面（headless / SDK profile 没有这个路由）：
 
 - 地址：`http://127.0.0.1:3080/journal`（本机或 SSH 隧道；不要暴露公网）
+- 服务端只接受 **loopback 对端**（`remoteAddress` + `Host` 双重校验）：反向代理要和 DSH 在同一台机器，跨机反代会被拒绝
 - 没有编辑 / 上传 / 删除，只读 `$DSH_HOME/journal`
 - 打开某天记一次「偷看」（同一天 10 分钟内不重复），聊天里的 AI 用 `journal_peek` 读这些事实
 - 简笔画 / 照片按 `anchor` 跟着句子走；锚点找不到就不画
@@ -115,14 +116,17 @@ Web profile 里会挂一个只读页面（headless / SDK profile 没有这个路
 ## 开发
 
 ```sh
-npm test        # 存储 / 素材 / 审计 / 页面 / 工具契约
-npm run check   # dsh-plugin-guide 静态检查（自动找本机 profile）
+npm test        # 全套单测：scripts/test-all.mjs 顺序跑，441 条断言（以汇总为准），不联网
+npm run check   # ENTRY 静态检查（需 dsh-standards；未安装时打印 SKIP 并 exit 0，不算通过）
 npm run verify  # 上面两个一起跑
 ```
 
+测试文件缺失时汇总器记 SKIP、不中断其他测试；任一失败 exit 1。
+
 ## 路线图
 
-- v0.2：Web 面板（按天浏览、diff、手工编辑 / 归档）；
+- v0.2（已完成，随 v0.1.3 发布）：只读 `/journal` 页面（按天翻页、简笔画 / 照片、偷看计数；写入仍只走工具）；
+- 页面 M4 接线待做：桥接把当天照片带进 digest、夜间写日记、服务器安装与验收；
 - v0.3：`/journal` 斜杠命令 + 定时任务（由宿主调度，不内置 cron）；
 - v1.0：周检报告（LLM 逐句对账）与「日记 → 自卡候选」的显式提议通道。
 

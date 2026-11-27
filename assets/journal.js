@@ -1,5 +1,8 @@
 // 本子页面：只读渲染 + 逐字手写抖动 + 简笔画/照片跟着句子。
 // 文本一律 textContent；SVG 只从已净化的 entries 取，并按白名单重建 DOM。
+//
+// navDates 等纯函数会被 scripts/test-webserver.mjs import 做单测，
+// 因此 DOM 只在 hasDom 时读取；没有 document 的 Node 里也能安全加载本模块。
 
 const NS = 'http://www.w3.org/2000/svg';
 const ALLOWED_TAGS = new Set(['path', 'circle', 'line', 'polyline', 'polygon', 'ellipse']);
@@ -9,13 +12,14 @@ const ALLOWED_ATTRS = new Set([
   'transform', 'opacity'
 ]);
 
-const sheet = document.getElementById('sheet');
-const dateEl = document.getElementById('date');
-const noteEl = document.getElementById('note');
-const prevEl = document.getElementById('prev');
-const nextEl = document.getElementById('next');
-const scopeEl = document.getElementById('scope');
-const pickerEl = document.getElementById('picker');
+const hasDom = typeof document !== 'undefined';
+const sheet = hasDom ? document.getElementById('sheet') : null;
+const dateEl = hasDom ? document.getElementById('date') : null;
+const noteEl = hasDom ? document.getElementById('note') : null;
+const prevEl = hasDom ? document.getElementById('prev') : null;
+const nextEl = hasDom ? document.getElementById('next') : null;
+const scopeEl = hasDom ? document.getElementById('scope') : null;
+const pickerEl = hasDom ? document.getElementById('picker') : null;
 
 const state = { scope: '', date: '', days: [], allDays: [] };
 
@@ -61,9 +65,11 @@ function jitter(text, seed, strength = 0.72) {
 
 const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const NUMERIC_ATTRS = new Set(['cx', 'cy', 'r', 'x1', 'y1', 'x2', 'y2']);
-const PATH_DATA = /^[MmLlHhVvCcSsQqTtAaZz0-9.,\s-]+$/;
-const POINTS = /^[0-9.,\s-]+$/;
-const TRANSFORM = /^(?:translate|rotate|scale)\([0-9.,\s-]+\)(?:\s+(?:translate|rotate|scale)\([0-9.,\s-]+\))*$/;
+// 与 lib/sanitize.js 的服务端白名单保持一致：SVG 数字允许前导 +。
+const NUMERIC = /^[+-]?\d+(?:\.\d+)?$/;
+const PATH_DATA = /^[MmLlHhVvCcSsQqTtAaZz0-9.,\s+-]+$/;
+const POINTS = /^[0-9.,\s+-]+$/;
+const TRANSFORM = /^(?:translate|rotate|scale)\(\s*[0-9.,\s+-]+\s*\)(?:\s+(?:translate|rotate|scale)\(\s*[0-9.,\s+-]+\s*\))*$/;
 
 function attrValueOk(name, value) {
   if (name === 'd') return PATH_DATA.test(value);
@@ -81,7 +87,7 @@ function attrValueOk(name, value) {
     const n = Number(value);
     return Number.isFinite(n) && n >= 0 && n <= 1;
   }
-  if (NUMERIC_ATTRS.has(name)) return /^-?\d+(?:\.\d+)?$/.test(value);
+  if (NUMERIC_ATTRS.has(name)) return NUMERIC.test(value);
   return false;
 }
 
@@ -217,11 +223,21 @@ function renderEmpty(message) {
   document.title = '本子';
 }
 
+/**
+ * 纯函数：state.days 是日期倒序（越靠后越旧）。
+ * HTML 里 prev 是「前一天」＝更旧的一天，next 是「后一天」＝更新的一天。
+ */
+export function navDates(days, date) {
+  const index = days.findIndex((day) => day.date === date);
+  return {
+    prev: index >= 0 && index < days.length - 1 ? days[index + 1].date : '',
+    next: index > 0 ? days[index - 1].date : ''
+  };
+}
+
 function updateNav() {
-  const index = state.days.findIndex((day) => day.date === state.date);
+  const { prev, next } = navDates(state.days, state.date);
   const suffix = state.scope ? `&scope=${encodeURIComponent(state.scope)}` : '';
-  const prev = index > 0 ? state.days[index - 1].date : '';
-  const next = index >= 0 && index < state.days.length - 1 ? state.days[index + 1].date : '';
   prevEl.href = prev ? `?date=${prev}${suffix}` : '#';
   nextEl.href = next ? `?date=${next}${suffix}` : '#';
   prevEl.classList.toggle('disabled', !prev);
@@ -302,27 +318,29 @@ async function boot() {
   else renderEmpty('还没有日记。');
 }
 
-prevEl.addEventListener('click', (event) => {
-  if (prevEl.classList.contains('disabled')) event.preventDefault();
-});
+if (hasDom) {
+  prevEl.addEventListener('click', (event) => {
+    if (prevEl.classList.contains('disabled')) event.preventDefault();
+  });
 
-scopeEl.addEventListener('change', async () => {
-  state.scope = scopeEl.value;
-  await refreshDays();
-  state.date = state.days[0]?.date || '';
-  const params = new URLSearchParams();
-  if (state.date) params.set('date', state.date);
-  if (state.scope) params.set('scope', state.scope);
-  history.replaceState(null, '', `?${params.toString()}`);
-  if (state.date) await loadDay(state.date);
-  else renderEmpty('还没有日记。');
-});
+  scopeEl.addEventListener('change', async () => {
+    state.scope = scopeEl.value;
+    await refreshDays();
+    state.date = state.days[0]?.date || '';
+    const params = new URLSearchParams();
+    if (state.date) params.set('date', state.date);
+    if (state.scope) params.set('scope', state.scope);
+    history.replaceState(null, '', `?${params.toString()}`);
+    if (state.date) await loadDay(state.date);
+    else renderEmpty('还没有日记。');
+  });
 
-pickerEl?.addEventListener('change', () => {
-  if (!pickerEl.value) return;
-  const params = new URLSearchParams({ date: pickerEl.value });
-  if (state.scope) params.set('scope', state.scope);
-  location.href = `?${params.toString()}`;
-});
+  pickerEl?.addEventListener('change', () => {
+    if (!pickerEl.value) return;
+    const params = new URLSearchParams({ date: pickerEl.value });
+    if (state.scope) params.set('scope', state.scope);
+    location.href = `?${params.toString()}`;
+  });
 
-boot().catch((error) => renderEmpty(`页面加载失败：${error.message}`));
+  boot().catch((error) => renderEmpty(`页面加载失败：${error.message}`));
+}

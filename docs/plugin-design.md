@@ -33,7 +33,7 @@
 
 | 角色 | 做什么 | 在哪 |
 |---|---|---|
-| 桥接 | 收 QQ 消息、按天写 transcript、夜间起内部会话、发送前守卫 | `../大肥鱼/qq-bridge` |
+| 桥接 | 收 QQ 消息、按天写 transcript、夜间起内部会话、发送前守卫 | `$BRIDGE_HOME/qq-bridge`（部署机路径占位符） |
 | 插件 | 存日记、给素材、搜、接地审计 | 本仓库 |
 | agent（内部会话） | 读 digest、写 3–5 句、填 refs | DSH 会话 |
 | 周检（独立会话） | 拿聊天记录逐句判「有据/无据/矛盾/错配」 | 桥接侧编排 |
@@ -120,8 +120,8 @@ Schemastery `Config`（`lib/index.js`），所有可调参数不硬编码：
 
 - refs 是否能在对应 scope 的消息归档里找到；
 - 每条的状态：`grounded` / `no-refs` / `refs-unresolved`；
-- 重复：同 scope 内 3-gram Jaccard ≥ 0.8 的日记对；
-- 数字 token：正文里的 5–11 位数字（给隐私检查用）；
+- 重复：同 scope 内字符级 3-gram Jaccard ≥ 0.8 的日记对；
+- 数字 token：正文里的 5–12 位数字（给隐私检查用）；
 - 长度分布。
 
 **语义部分（不在本插件）**
@@ -160,13 +160,14 @@ Schemastery `Config`（`lib/index.js`），所有可调参数不硬编码：
 - 只写本地 DSH 目录；无网络、无模型调用。
 - 日记按 scope 分文件行；群日记不会读到私聊（调用方传 scope，插件按 scope 过滤）。
 - 正文不写 QQ 号/隐私/真名（prompt 约束）；号码守卫在桥接出站侧，不在插件里重复做。
+- digest 的发言人缺少 `sender` 时统一显示「未知」，不回落到 `userId`（避免把 QQ 号带进写作素材）。
 - 仓库/示例/测试全部合成，不含真实数据。
 - 归档可回滚；清理只删归档且过期的条目。
 
 ## 12. 测试与验收
 
-- `npm test`：存储（写入/上限/截断/折叠/归档/搜索/清理）、digest（过滤/seq/预算/空天/缺配置）、审计（refs/重复/数字/过滤）。
-- 验收：67 条断言全绿；`dsh-plugin-dev check` 通过；装进干净 profile 后 6 个工具可见。
+- `npm test`：`scripts/test-all.mjs` 顺序跑存储（写入/上限/截断/折叠/归档/搜索/清理）、digest（过滤/seq/预算/空天/缺配置）、审计（refs/重复/数字/过滤）、sanitize / media / 写入 / 偷看 / 格式化 / 页面 / webserver / 工具层；零依赖、不联网，缺失的测试文件记 SKIP。
+- 验收：以 `npm test` 汇总为准（现 441 条断言）；`npm run check` 跑 dsh-standards 的 ENTRY 静态检查（未安装时打印 SKIP 并 exit 0，不算通过）；装进干净 profile 后 7 个工具可见。
 - 集成验收：拿 `samples/` 跑 digest → 人工写一条 → `journal_audit` 显示 grounded。
 
 ## 13. 部署与回滚
@@ -181,7 +182,8 @@ Schemastery `Config`（`lib/index.js`），所有可调参数不硬编码：
 
 **路线**
 
-- v0.2：Web 只读页面（`/journal`：按天翻页、简笔画/照片、偷看计数；写入仍只走工具）；
+- v0.2（已完成，随 v0.1.3 发布）：Web 只读页面（`/journal`：按天翻页、简笔画/照片、偷看计数；写入仍只走工具）；
+- 页面 M4 接线待做：桥接把当天照片带进 digest、夜间写日记、服务器安装与验收；
 - v0.3：`/journal` 命令 + 宿主调度；
 - v1.0：周检 LLM 对账报告、日记 → 自卡候选的提议通道。
 
@@ -195,10 +197,11 @@ Schemastery `Config`（`lib/index.js`），所有可调参数不硬编码：
 
 ## 15. 只读页面（/journal）
 
-- 注册：`apply` 里 `ctx.get('webServer')` 存在时，用 `ctx.effect` 注册 `/journal` 前缀路由（disposer 交给 effect）。headless / SDK profile 没有该服务，只少页面，工具不受影响。
+- 注册：`apply` 里用 `ctx.inject(['webServer'], ...)` 等 Web 服务就绪，再 `ctx.effect(..., 'journal-web')` 注册 `/journal` 前缀路由（disposer 交给 effect）。headless / SDK profile 没有该服务，只少页面，工具不受影响。
 - 代码：`lib/page.js`（按天数据纯函数）、`lib/webserver.js`（HTTP）、`assets/`（HTML/CSS/JS + 字体）。
 - 只读接口：`GET /journal`、`/journal/assets/*`（白名单）、`/journal/api/days`、`/journal/api/day`、`/journal/media/*`；唯一的写是 `POST /journal/api/peek`。
-- 来源策略：Host 必须是 loopback（127.0.0.1 / localhost / [::1]）；peek 要求 `application/json`、同源 Origin / Sec-Fetch-Site；不把「只监听 loopback」当唯一防线。
+- 来源策略：Host 必须是 loopback（127.0.0.1 / localhost / [::1]），对端地址（`req.socket.remoteAddress`）也必须是 loopback——跨机反向代理即使伪造 Host 也会被拒；peek 要求 `application/json`、同源 Origin / Sec-Fetch-Site；不把「只监听 loopback」当唯一防线。
+- 响应加固：全站 `X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`；`/journal` 页面带 CSP（`default-src 'none'`、`script-src/style-src/img-src/font-src/connect-src 'self'`、`frame-ancestors 'none'`、`base-uri 'none'`）；HTML 与 JSON 接口 `cache-control: no-store`，媒体 `private, max-age=300`，字体 `public, max-age=31536000, immutable`（约 2 MB）；CSS/JS 没有内容哈希，用 `no-cache` 强制每次回源校验，避免插件升级后浏览器拿旧脚本配新 HTML。
 - 路径：媒体只服务 `journal/media/` 的真实路径（realpath + 包含校验，拒绝 junction/symlink）。
 - 渲染：正文/caption 一律 textContent；SVG 在服务端净化的基础上，客户端再按标签 + 属性 + 值白名单重建。
 - 字体：`assets/journal-hand.woff2`（悠哉子集，按 OFL §3 改名 `JournalHand`；许可见 `assets/Yozai-OFL.txt` 与 `assets/FONT-NOTICE.md`）。贤二体不打包，只做本机字体的优先回退。

@@ -22,6 +22,14 @@ console.log('## 合法输入');
     sanitizeDoodle({ svg: '<circle cx="10" cy="10" r="4" transform="rotate(10)"/>', anchor: 'a' }).ok === true,
     '允许 circle + transform'
   );
+  ok(
+    sanitizeDoodle({ svg: '<path d="M+10 +10 L20 20"/>', anchor: 'a' }).ok === true,
+    '路径数据允许前导 +'
+  );
+  ok(
+    sanitizeDoodle({ svg: '<circle cx="+10" cy="10" r="+4" transform="translate(+10 -5) rotate(+3)"/>', anchor: 'a' }).ok === true,
+    '数字属性 / transform 允许前导 +'
+  );
 }
 
 console.log('\n## 拒绝危险内容');
@@ -35,6 +43,41 @@ console.log('\n## 拒绝危险内容');
     '拒绝 url() 填充'
   );
   ok(sanitizeDoodle({ svg: '<rect width="1" height="1"/>', anchor: 'a' }).ok === false, '拒绝未知标签');
+  ok(sanitizeDoodle({ svg: '<path d="M0 0" d="M1 1"/>', anchor: 'a' }).ok === false, '拒绝重复属性');
+}
+
+console.log('\n## 外层 svg 包装');
+{
+  const inner = '<circle cx="10" cy="10" r="4"/>';
+  const wrapped = sanitizeDoodle({
+    svg: '<svg width="120" height="80" viewBox="0 0 120 80" xmlns="http://www.w3.org/2000/svg">' + inner + '</svg>',
+    anchor: 'a'
+  });
+  ok(wrapped.ok === true && wrapped.value.svg === inner, '标准外层 svg 被剥掉');
+  ok(
+    sanitizeDoodle({ svg: '<SVG width="120" height="80">' + inner + '</SVG>', anchor: 'a' }).ok === true,
+    '大写外层 svg 通过'
+  );
+  ok(
+    sanitizeDoodle({ svg: '<svg fill="none">' + inner + '</svg>', anchor: 'a' }).ok === false,
+    '拒绝外层非标准属性'
+  );
+  ok(
+    sanitizeDoodle({ svg: '<svg viewBox="0 0 120">' + inner + '</svg>', anchor: 'a' }).ok === false,
+    '拒绝非法 viewBox'
+  );
+  ok(
+    sanitizeDoodle({ svg: '<svg xmlns="https://evil.example">' + inner + '</svg>', anchor: 'a' }).ok === false,
+    '拒绝非标准 xmlns'
+  );
+  ok(
+    sanitizeDoodle({ svg: '<svg><svg>' + inner + '</svg></svg>', anchor: 'a' }).ok === false,
+    '拒绝嵌套 svg'
+  );
+  ok(
+    sanitizeDoodle({ svg: '<svg width="120">' + inner, anchor: 'a' }).ok === false,
+    '拒绝未闭合的外层 svg'
+  );
 }
 
 console.log('\n## 边界');

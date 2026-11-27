@@ -89,6 +89,63 @@ try {
     const r2 = auditEntries(entries, { transcriptDir: dir, from: '2026-11-02' });
     ok(r2.summary.entries === 0, '按日期过滤');
   }
+  console.log('\n## 数字 token 5–12 位');
+  {
+    const r = auditEntries([
+      { id: 'n1', date: '2026-11-01', scope: GROUP, text: '四位 1234，五位 54321，十二位 123456789012，十三位 1234567890123。', refs: [], status: 'active' }
+    ], { transcriptDir: '' });
+    const numeric = r.rows[0].numeric;
+    ok(numeric.length === 2, '只记录 5–12 位数字 token');
+    ok(numeric.includes('54321') && numeric.includes('123456789012'), '5 位与 12 位都被记下');
+    ok(!numeric.includes('1234'), '4 位数字不记入');
+    ok(numeric.every((x) => x.length <= 12), '13 位长数字不会被截成 12 位记录');
+  }
+
+  console.log('\n## 3-gram 重复');
+  {
+    const tricky = auditEntries([
+      { id: 'g1', date: '2026-11-01', scope: GROUP, text: 'abcabc', refs: [], status: 'active' },
+      { id: 'g2', date: '2026-11-01', scope: GROUP, text: 'abca', refs: [], status: 'active' }
+    ], { transcriptDir: '' });
+    ok(tricky.summary.duplicatePairs === 0, 'bigram 会误报的一对按 3-gram 不算重复');
+
+    const same = auditEntries([
+      { id: 'h1', date: '2026-11-01', scope: GROUP, text: '今天天气真的很好', refs: [], status: 'active' },
+      { id: 'h2', date: '2026-11-01', scope: GROUP, text: '今天天气真的很好', refs: [], status: 'active' }
+    ], { transcriptDir: '' });
+    ok(same.summary.duplicatePairs === 1 && same.duplicates[0]?.similarity === 1, '3-gram 仍能抓到完全重复');
+  }
+
+  console.log('\n## 重复明细上限');
+  {
+    const many = Array.from({ length: 21 }, (_, i) => ({
+      id: 'cap' + i, date: '2026-11-01', scope: GROUP, text: '今天天气真的很好', refs: [], status: 'active'
+    }));
+    const r = auditEntries(many, { transcriptDir: '' });
+    ok(r.summary.duplicatePairs === 210, 'summary.duplicatePairs 保留总数 210');
+    ok(r.duplicates.length === 200, 'duplicates 明细最多 200 对');
+    ok(r.summary.duplicatesTruncated === true, '明细被截断时标记 duplicatesTruncated');
+    const few = auditEntries(many.slice(0, 2), { transcriptDir: '' });
+    ok(few.duplicates.length === 1 && few.summary.duplicatesTruncated === false, '未超上限时不标记截断');
+  }
+
+  console.log('\n## 重复检测性能（gram 预计算）');
+  {
+    const big = Array.from({ length: 800 }, (_, i) => ({
+      id: 'perf' + i,
+      date: '2026-11-01',
+      scope: GROUP,
+      text: ('今天天气不错我们出去走走' + (i % 7)).repeat(40),
+      refs: [],
+      status: 'active'
+    }));
+    const started = performance.now();
+    const r = auditEntries(big, { transcriptDir: '' });
+    const elapsed = performance.now() - started;
+    // 每对重建 gram 的旧实现约 9s；这里只留 1500ms 余量（本机约 70ms）。
+    ok(elapsed < 1500, '800 条审计耗时 ' + Math.round(elapsed) + 'ms < 1500ms（防每对重建 gram 的回归）');
+    ok(r.summary.duplicatePairs > 0, '大数据集仍能算出重复');
+  }
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
 }
