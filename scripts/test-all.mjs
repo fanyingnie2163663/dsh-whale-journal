@@ -18,6 +18,7 @@ const testFiles = [
   'test-write.mjs',
   'test-peek.mjs',
   'test-tool-contract.mjs',
+  'test-index.mjs',
   'test-format.mjs',
   'test-page.mjs',
   'test-webserver.mjs',
@@ -29,8 +30,9 @@ for (const name of testFiles) {
   const rel = `scripts/${name}`;
   const file = path.join(root, 'scripts', name);
   if (!fs.existsSync(file)) {
-    console.log(`SKIP  ${rel}（文件不存在）`);
-    results.push({ rel, status: 'SKIP' });
+    // 清单里列出的测试文件必须存在：文件被删/改名时不能静默 SKIP 通过。
+    console.error(`FAIL  ${rel}（测试清单里的文件不存在）`);
+    results.push({ rel, status: 'FAIL' });
     continue;
   }
   console.log(`\n▶ ${rel}`);

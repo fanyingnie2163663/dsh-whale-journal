@@ -24,7 +24,7 @@ cordis.patch.yml / package.json / icon.svg
 ## 常用命令
 
 ```sh
-npm test        # 存储 + 素材 + 审计
+npm test        # 13 个测试文件（存储/素材/审计/写入/页面/HTTP/入口装配…）
 npm run check   # dsh-plugin-guide 静态检查（自动找本机 profile）
 npm run verify  # 上面两个一起跑
 ```
@@ -45,7 +45,8 @@ npm run verify  # 上面两个一起跑
 
 ## 当前状态
 
-- v0.1（已完成）：6 个工具、JSONL 存储（折叠/归档/上限/截断）、digest、接地审计、67 条单测。
-- 下一步：日记本页面（见 `docs/notebook-page-design.md`，从 M1 数据与工具开始）。
-- 待做：`/journal` 命令、定时任务交给宿主、周检（LLM 逐句对账）接入、服务器部署。
+- v0.1.5（已完成）：7 个工具、JSONL 存储（折叠/归档/上限/截断/末行修复/跨进程锁）、digest、
+  接地审计、只读日记本页面；`npm test` 13 个测试文件全过（断言数以汇总为准）。
+- 下一步：`/journal` 命令与宿主调度；桥接侧把当天照片带进 digest、夜间写日记；周检（LLM 逐句对账）接入。
+- 待做：服务器部署与验收。
 - 已知限制见 `docs/plugin-design.md` 最后一节。

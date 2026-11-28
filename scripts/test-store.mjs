@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  assertTimeZone,
   dayKey,
   writeEntry,
   listEntries,
@@ -295,6 +296,104 @@ try {
       ok(!('doodle' in plainBack) && !('photos' in plainBack), '没有画/照片时不写这两个字段');
     } finally {
       fs.rmSync(artDir, { recursive: true, force: true });
+    }
+  }
+  console.log('\n## 时区校验');
+  {
+    ok(assertTimeZone('UTC') === 'UTC', '合法 IANA 时区通过');
+    ok(throws(() => assertTimeZone('Mars/Olympus')), '非法时区抛错');
+    ok(throws(() => assertTimeZone('')), '空时区抛错');
+  }
+
+  console.log('\n## 崩溃留下半行后仍能追加');
+  {
+    const halfDir = fs.mkdtempSync(path.join(os.tmpdir(), 'journal-half-'));
+    try {
+      const good = { v: 1, id: 'j_before_crash', date: '2026-11-02', scope: SCOPE, text: '崩溃前写好的', status: 'active', createdAt: 1 };
+      fs.writeFileSync(path.join(halfDir, 'entries.jsonl'), JSON.stringify(good) + '\n' + '{"v":1,"id":"j_half', 'utf8');
+      const written = writeEntry(halfDir, { text: '崩溃后新写的一条。', scope: SCOPE, date: '2026-11-02' }, { now: t });
+      const ids = loadEntries(halfDir).map((e) => e.id);
+      ok(ids.includes('j_before_crash'), '半行前的完整记录仍可读');
+      ok(ids.includes(written.entry.id), '半行后的新记录可读（追加前补了换行）');
+      const rawAfter = fs.readFileSync(path.join(halfDir, 'entries.jsonl'), 'utf8');
+      ok(rawAfter.includes('"j_half\n'), '半行被换行截断，没有和新记录拼在一起');
+    } finally {
+      fs.rmSync(halfDir, { recursive: true, force: true });
+    }
+  }
+
+  console.log('\n## prune 与追加的锁');
+  {
+    const lockDir = fs.mkdtempSync(path.join(os.tmpdir(), 'journal-lock-'));
+    const lockFile = path.join(lockDir, 'entries.jsonl.lock');
+    try {
+      const day = 24 * 3600 * 1000;
+      const seed = () => [
+        { v: 1, id: 'j_lock_old', date: '2025-11-01', scope: 'global', text: '旧归档', status: 'archived', createdAt: 1, updatedAt: t - 400 * day },
+        { v: 1, id: 'j_lock_keep', date: '2026-11-02', scope: 'global', text: '活跃', status: 'active', createdAt: 2, updatedAt: t }
+      ].map((row) => JSON.stringify(row)).join('\n') + '\n';
+      fs.writeFileSync(path.join(lockDir, 'entries.jsonl'), seed(), 'utf8');
+
+      // 持锁进程崩溃留下的陈旧锁要能被清掉，否则之后的写入/清理会一直等锁超时。
+      fs.writeFileSync(lockFile, '999999', 'utf8');
+      const old = new Date(Date.now() - 60 * 1000);
+      fs.utimesSync(lockFile, old, old);
+      const stale = pruneArchived(lockDir, { retentionDays: 365, now: t });
+      ok(stale.removed === 1 && stale.skipped === false, '陈旧锁被清掉后继续清理');
+      ok(!fs.existsSync(lockFile), '清理结束后锁文件被释放');
+
+      // rename 期间锁必须仍被持有：别的进程此刻追加只会等锁。
+      fs.writeFileSync(path.join(lockDir, 'entries.jsonl'), seed(), 'utf8');
+      const realRename = fs.renameSync;
+      let renamedUnderLock = null;
+      fs.renameSync = function renameWithLockCheck(from, to) {
+        renamedUnderLock = fs.existsSync(lockFile) && fs.readFileSync(lockFile, 'utf8') === String(process.pid);
+        return realRename.call(this, from, to);
+      };
+      try {
+        pruneArchived(lockDir, { retentionDays: 365, now: t });
+      } finally {
+        fs.renameSync = realRename;
+      }
+      ok(renamedUnderLock === true, 'prune 写临时文件并 rename 时仍持有锁');
+      ok(!fs.existsSync(lockFile), 'prune 结束后没有残留锁文件');
+
+      // 追加同样在锁内：否则它会和 prune 的快照互相覆盖。
+      const realAppend = fs.appendFileSync;
+      let appendedUnderLock = null;
+      fs.appendFileSync = function appendWithLockCheck(...args) {
+        appendedUnderLock = fs.existsSync(lockFile) && fs.readFileSync(lockFile, 'utf8') === String(process.pid);
+        return realAppend.apply(this, args);
+      };
+      try {
+        writeEntry(lockDir, { text: '锁内追加。', scope: 'global', date: '2026-11-02' }, { now: t + 1 });
+      } finally {
+        fs.appendFileSync = realAppend;
+      }
+      ok(appendedUnderLock === true, 'appendRecord 在锁内追加');
+      ok(!fs.existsSync(lockFile), 'appendRecord 结束后没有残留锁文件');
+
+      // Windows 上锁文件刚被删除时 open('wx') 可能报 EPERM（delete-pending），要按竞争重试。
+      const realOpen = fs.openSync;
+      let epermInjected = false;
+      fs.openSync = function openWithEperm(...args) {
+        if (!epermInjected && String(args[0]).endsWith('.lock')) {
+          epermInjected = true;
+          const error = new Error('EPERM: operation not permitted');
+          error.code = 'EPERM';
+          throw error;
+        }
+        return realOpen.apply(this, args);
+      };
+      try {
+        writeEntry(lockDir, { text: '锁竞争重试。', scope: 'global', date: '2026-11-03' }, { now: t + 2 });
+      } finally {
+        fs.openSync = realOpen;
+      }
+      ok(epermInjected, '模拟锁创建 EPERM 注入生效');
+      ok(loadEntries(lockDir).some((e) => e.text === '锁竞争重试。'), '锁创建遇到 EPERM 时重试成功');
+    } finally {
+      fs.rmSync(lockDir, { recursive: true, force: true });
     }
   }
 } finally {

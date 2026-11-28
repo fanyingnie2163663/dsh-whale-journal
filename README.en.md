@@ -2,9 +2,9 @@
 
 A **diary / narrative memory** plugin for companion agents. It does not store another copy of the chat log: it lets the agent write a few first-person lines each day, grounded in that day's messages.
 
-> Status: v0.1.4 — 7 tools, JSONL storage, digest, grounding audit and the read-only `/journal` page (shipped in 0.1.3; 0.1.4 tightens storage, page security and the test suite). Scheduling, the page's bridge wiring and weekly LLM review are on the roadmap.
+> Status: v0.1.5 — 7 tools, JSONL storage, digest, grounding audit and the read-only `/journal` page (shipped in 0.1.3; 0.1.4 tightened storage and page security; 0.1.5 hardens crash/concurrency edges and audit diagnostics). Scheduling, the page's bridge wiring and weekly LLM review are on the roadmap.
 
-![The journal page](https://cdn.jsdelivr.net/gh/fanyingnie2163663/dsh-whale-journal@v0.1.4/docs/images/journal-page.png)
+![The journal page](https://cdn.jsdelivr.net/gh/fanyingnie2163663/dsh-whale-journal@v0.1.5/docs/images/journal-page.png)
 
 <sub>The read-only `/journal` page. The entries in the screenshot are synthetic data from `scripts/preview-page.mjs`, not real chats.</sub>
 
@@ -45,7 +45,7 @@ Point `journal_digest` at `samples/transcript/` to read a day's messages; `journ
 | `journal_read` | Read recent entries | no |
 | `journal_search` | Search entries by keyword | no |
 | `journal_digest` | Build a day's writing material: messages with seq + recent entries + rules | no |
-| `journal_audit` | Check refs resolve, duplicates, numeric tokens | no |
+| `journal_audit` | Check refs resolve, duplicates, numeric tokens; `strictDate` requires same-day refs | no |
 | `journal_peek` | Read-only peek facts (total / by day / last seen) | no |
 | `journal_archive` | Soft-delete (reversible) | yes |
 
@@ -116,12 +116,12 @@ This repo ships the plugin only; bridge wiring and deployment live in the operat
 ## Development
 
 ```sh
-npm test        # full offline suite via scripts/test-all.mjs (441 assertions; the summary is authoritative)
+npm test        # full offline suite via scripts/test-all.mjs (509 assertions; the summary is authoritative)
 npm run check   # ENTRY static check via dsh-standards; prints SKIP and exits 0 when it is not installed
 npm run verify  # both of the above
 ```
 
-Missing test files are reported as SKIP and do not fail the suite; any failing file makes the aggregate exit 1.
+A test file listed in the suite that is missing counts as a failure; any failing file makes the aggregate exit 1.
 
 ## Roadmap
 

@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeEntry } from '../lib/store.js';
 import { createJournalHandler, isLoopbackAddress, isLoopbackHost } from '../lib/webserver.js';
-import { navDates } from '../assets/journal.js';
+import { navDates, JITTER_MAX_CHARS, PAGE_JITTER_BUDGET } from '../assets/journal.js';
 
 let pass = 0;
 let fail = 0;
@@ -106,6 +106,8 @@ try {
     const js = await fetch(url('/journal/assets/journal.js'));
     ok(js.status === 200 && (js.headers.get('content-type') ?? '').includes('text/javascript'), 'JS 资源');
     ok((js.headers.get('cache-control') ?? '').includes('no-cache'), 'JS 不设长缓存（no-cache）');
+    const policy = await fetch(url('/journal/assets/doodle-policy.js'));
+    ok(policy.status === 200 && (policy.headers.get('content-type') ?? '').includes('text/javascript'), '共享 SVG 策略模块可访问');
 
     const font = await fetch(url('/journal/assets/journal-hand.woff2'));
     const fontBody = Buffer.from(await font.arrayBuffer());
@@ -138,6 +140,12 @@ try {
       /id="prev"[^>]*aria-label="前一天"/.test(html) && /id="next"[^>]*aria-label="后一天"/.test(html),
       'HTML 箭头语义（前一天 / 后一天）与 navDates 一致'
     );
+  }
+
+  console.log('\n## 页面渲染预算');
+  {
+    ok(JITTER_MAX_CHARS > 0 && JITTER_MAX_CHARS <= 400, '单条逐字抖动有上限');
+    ok(PAGE_JITTER_BUDGET >= JITTER_MAX_CHARS && PAGE_JITTER_BUDGET <= 5000, '整页逐字抖动有总预算');
   }
 
   console.log('\n## 数据接口');
@@ -178,6 +186,21 @@ try {
     ok(postImg.status === 405 && (postImg.headers.allow ?? '').includes('GET'), 'POST 媒体 405 + Allow');
     const bad = await fetch(url('/journal/media/%2e%2e%2f%2e%2e%2fcredentials.yaml'));
     ok(bad.status === 404 || bad.status === 400, '媒体穿越被拒绝');
+    ok((okImg.headers.get('accept-ranges') ?? '') === 'bytes', '媒体声明 accept-ranges');
+    const ranged = await rawRequest('/journal/media/2026-11-02/a.jpg', { headers: { range: 'bytes=0-1' } });
+    ok(
+      ranged.status === 206 && ranged.headers['content-range'] === 'bytes 0-1/3' && ranged.body.length === 2,
+      'Range 请求 206 + Content-Range + 只回请求区段'
+    );
+    const suffix = await rawRequest('/journal/media/2026-11-02/a.jpg', { headers: { range: 'bytes=-2' } });
+    ok(suffix.status === 206 && suffix.body.length === 2, '后缀 Range 生效');
+    const headRange = await rawRequest('/journal/media/2026-11-02/a.jpg', { method: 'HEAD', headers: { range: 'bytes=0-0' } });
+    ok(headRange.status === 206 && headRange.body === '', 'HEAD + Range 只回头');
+    const badRange = await rawRequest('/journal/media/2026-11-02/a.jpg', { headers: { range: 'bytes=99-100' } });
+    ok(
+      badRange.status === 416 && badRange.headers['content-range'] === 'bytes */3',
+      '越界 Range 416 + bytes */size'
+    );
     if (linked) {
       const viaLink = await fetch(url('/journal/media/2026-11-02/link/secret.jpg'));
       ok(viaLink.status === 404, 'junction 越界被拒绝');
@@ -312,6 +335,33 @@ try {
       body: JSON.stringify({ date: '2026-11-14', pad: 'x'.repeat(9000) })
     });
     ok(huge.status === 413, '超大 body 413');
+  }
+  console.log('\n## peek 透传 handler 时区');
+  {
+    const tzDir = fs.mkdtempSync(path.join(os.tmpdir(), 'journal-web-tz-'));
+    try {
+      const tzHandler = createJournalHandler({ dir: tzDir, assetsDir: repoAssets, timeZone: 'Pacific/Auckland' });
+      const tzPort = await start(tzHandler);
+      const tzBase = 'http://127.0.0.1:' + tzPort;
+      const tzHeaders = { ...jsonHeaders, origin: tzBase, 'sec-fetch-site': 'same-origin' };
+      const realNow = Date.now;
+      // 2026-11-28T15:00:00Z = 上海 11-28 23:00 / 奥克兰 11-29 04:00：两地对「今天」不同。
+      Date.now = () => Date.parse('2026-11-28T15:00:00Z');
+      try {
+        const auckland = await rawRequest('/journal/api/peek', {
+          method: 'POST', headers: tzHeaders, body: JSON.stringify({ date: '2026-11-29' }), port: tzPort
+        });
+        ok(auckland.status === 200, '奥克兰时区下 11-29 是今天，peek 接受');
+        const shanghai = await rawRequest('/journal/api/peek', {
+          method: 'POST', headers: sameOrigin, body: JSON.stringify({ date: '2026-11-29' })
+        });
+        ok(shanghai.status === 400, '默认上海时区下 11-29 是未来日期，peek 拒绝');
+      } finally {
+        Date.now = realNow;
+      }
+    } finally {
+      fs.rmSync(tzDir, { recursive: true, force: true });
+    }
   }
 } finally {
   for (const server of servers) {

@@ -186,6 +186,23 @@ try {
     const zero = formatDigest({ date: '2026-11-01', scope: GROUP, messages: many, maxChars: 0 });
     ok(zero.stats.included === 0, 'maxChars=0 运行时兜底（不会无限循环）');
   }
+  console.log('\n## 归档读取错误不再降级成空');
+  {
+    const badRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'journal-digest-bad-'));
+    try {
+      fs.mkdirSync(path.join(badRoot, '2026-11-01.jsonl'));
+      let error = null;
+      try { readTranscriptDay(badRoot, '2026-11-01'); } catch (e) { error = e; }
+      ok(error !== null, 'readTranscriptDay 对非 ENOENT 错误抛错');
+      ok(/读取消息归档失败/.test(error?.message ?? ''), '错误信息说明是归档读取失败');
+      let buildError = null;
+      try { buildDigest({ transcriptDir: badRoot, scope: GROUP, date: '2026-11-01' }); } catch (e) { buildError = e; }
+      ok(buildError !== null, 'buildDigest 不再把读错误吞成 empty=true');
+      ok(readTranscriptDay(badRoot, '2026-01-01').length === 0, '缺失的天仍返回空（ENOENT 不算错误）');
+    } finally {
+      fs.rmSync(badRoot, { recursive: true, force: true });
+    }
+  }
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
 }

@@ -200,6 +200,10 @@ try {
   const auditText = textOf(audit, {}, audited);
   ok(auditText.split('\n')[0].startsWith(`日记 ${audited.summary.entries} 条：`), 'audit render 首行是统计');
   ok(auditText.includes(w3.id), 'audit render 暴露问题条目的 id');
+  ok(await rejects(() => audit.execute({ from: '2026-13-99' }), /from 必须是 YYYY-MM-DD/), 'audit 拒绝非法 from');
+  ok(await rejects(() => audit.execute({ to: '2026-02-31' }), /to 必须是 YYYY-MM-DD/), 'audit 拒绝非法 to');
+  const strictAudited = await audit.execute({ strictDate: true });
+  ok(strictAudited.summary.strictDate === true, 'audit 透传 strictDate');
 
   console.log('\n## journal_peek');
   const peekTs = 1793592000000;
@@ -257,6 +261,19 @@ try {
     await rejects(() => scoped.get('journal_write').execute({ text: '越权写。', scope: 'private:100000002', date: '2026-11-02' }), /不在白名单里/),
     'write scope 白名单外抛错'
   );
+
+  console.log('\n## archive 也要过 scope 白名单');
+  {
+    const privateEntry = (await plain.get('journal_read').execute({ scope: 'private:100000002' })).entries[0];
+    const groupEntry = (await plain.get('journal_read').execute({ scope: 'group:100000001' })).entries[0];
+    ok(Boolean(privateEntry?.id && groupEntry?.id), '拿到白名单内外的条目 id');
+    ok(
+      await rejects(() => scoped.get('journal_archive').execute({ id: privateEntry.id }), /不在白名单里/),
+      'archive 白名单外条目被拒'
+    );
+    const archivedGroup = await scoped.get('journal_archive').execute({ id: groupEntry.id });
+    ok(archivedGroup?.status === 'archived', 'archive 白名单内条目正常归档');
+  }
 
   console.log('\n## 依赖边界');
   const source = fs.readFileSync(new URL('../lib/tool-specs.js', import.meta.url), 'utf8');

@@ -70,8 +70,8 @@
 - 读取：坏行跳过；默认排除 `archived`。
 - 上限：每个 `scope` 每天 `maxEntriesPerDay` 条；超了报错，要求先归档。
 - 截断：正文超过 `maxEntryChars` 截断并标 `truncated`。
-- 清理：`pruneArchived()` 只删「归档且超过 retentionDays」的条目；活跃条目永不自动删。
-- 并发：单进程追加写是安全的；工具标 `isConcurrencySafe: false` 交给宿主串行化写。
+- 清理：`pruneArchived()` 只删「归档且超过 retentionDays」的条目；活跃条目永不自动删；清理由成功写入触发，归档操作本身不触发。
+- 并发：追加与 prune 用 `entries.jsonl.lock` 串行化（跨进程有效，陈旧锁 >30s 自动清理）；工具标 `isConcurrencySafe: false` 交给宿主串行化写。
 
 ## 6. 工具契约
 
@@ -81,7 +81,7 @@
 | `journal_read` | `scope?`、`date?`、`limit?=5`、`includeArchived?` | `{count, entries}` | 最新在前；渲染时画/照片只出摘要，不返回 SVG |
 | `journal_search` | `query`(必填)、`scope?`、`limit?=10` | `{count, entries(带 score)}` | 子串匹配，正文×2 + 心情×1；画/照片只出摘要 |
 | `journal_digest` | `scope`(必填)、`date?`、`maxMessages?=200` | `{text, photos, stats, empty?, hint?}` | 无消息返回 `empty:true`，不算错；photos 是最多 20 张候选路径 |
-| `journal_audit` | `scope?`、`from?`、`to?` | `{summary, rows, duplicates}` | 只验证 refs 可回查 |
+| `journal_audit` | `scope?`、`from?`、`to?`、`strictDate?` | `{summary, rows, duplicates}` | 只验证 refs 可回查；`strictDate=true` 要求命中日记当天，行内带 `resolvedDays` |
 | `journal_peek` | 无 | `{total, today, lastAt, byDay, last7}` | 只读事实；写日记的会话不注入 |
 | `journal_archive` | `id`(必填)、`reason?` | `{id, status}` | 软删除 |
 
@@ -166,8 +166,8 @@ Schemastery `Config`（`lib/index.js`），所有可调参数不硬编码：
 
 ## 12. 测试与验收
 
-- `npm test`：`scripts/test-all.mjs` 顺序跑存储（写入/上限/截断/折叠/归档/搜索/清理）、digest（过滤/seq/预算/空天/缺配置）、审计（refs/重复/数字/过滤）、sanitize / media / 写入 / 偷看 / 格式化 / 页面 / webserver / 工具层；零依赖、不联网，缺失的测试文件记 SKIP。
-- 验收：以 `npm test` 汇总为准（现 441 条断言）；`npm run check` 跑 dsh-standards 的 ENTRY 静态检查（未安装时打印 SKIP 并 exit 0，不算通过）；装进干净 profile 后 7 个工具可见。
+- `npm test`：`scripts/test-all.mjs` 顺序跑存储（写入/上限/截断/折叠/归档/搜索/清理）、digest（过滤/seq/预算/空天/缺配置）、审计（refs/重复/数字/过滤）、sanitize / media / 写入 / 偷看 / 格式化 / 页面 / webserver / 工具层 / 入口装配（最小宿主 stub）；零依赖、不联网，测试清单里的文件缺失按失败处理。
+- 验收：以 `npm test` 汇总为准（现 509 条断言）；`npm run check` 跑 dsh-standards 的 ENTRY 静态检查（未安装时打印 SKIP 并 exit 0，不算通过）；装进干净 profile 后 7 个工具可见。
 - 集成验收：拿 `samples/` 跑 digest → 人工写一条 → `journal_audit` 显示 grounded。
 
 ## 13. 部署与回滚
@@ -192,7 +192,7 @@ Schemastery `Config`（`lib/index.js`），所有可调参数不硬编码：
 - `refs` 只保证「能回查」，不保证「引用得对」；语义真假仍要靠周检。
 - 审计的重复检测是字符级，措辞差异大的重复抓不到（和记忆库一样，得靠语义/人卡）。
 - 没有加密；依赖 DSH_HOME 的文件权限（服务器上是 700）。
-- 没有跨文件事务；极端断电可能丢最后一行（追加写 + 坏行跳过可接受）。
+- 没有跨文件事务；断电可能留下半行——追加前会自动补换行，半行按坏行跳过（最多丢那一条半行）。
 - 没有内置调度；夜间写日记必须由桥接/宿主触发。
 
 ## 15. 只读页面（/journal）
@@ -202,8 +202,8 @@ Schemastery `Config`（`lib/index.js`），所有可调参数不硬编码：
 - 只读接口：`GET /journal`、`/journal/assets/*`（白名单）、`/journal/api/days`、`/journal/api/day`、`/journal/media/*`；唯一的写是 `POST /journal/api/peek`。
 - 来源策略：Host 必须是 loopback（127.0.0.1 / localhost / [::1]），对端地址（`req.socket.remoteAddress`）也必须是 loopback——跨机反向代理即使伪造 Host 也会被拒；peek 要求 `application/json`、同源 Origin / Sec-Fetch-Site；不把「只监听 loopback」当唯一防线。
 - 响应加固：全站 `X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`；`/journal` 页面带 CSP（`default-src 'none'`、`script-src/style-src/img-src/font-src/connect-src 'self'`、`frame-ancestors 'none'`、`base-uri 'none'`）；HTML 与 JSON 接口 `cache-control: no-store`，媒体 `private, max-age=300`，字体 `public, max-age=31536000, immutable`（约 2 MB）；CSS/JS 没有内容哈希，用 `no-cache` 强制每次回源校验，避免插件升级后浏览器拿旧脚本配新 HTML。
-- 路径：媒体只服务 `journal/media/` 的真实路径（realpath + 包含校验，拒绝 junction/symlink）。
-- 渲染：正文/caption 一律 textContent；SVG 在服务端净化的基础上，客户端再按标签 + 属性 + 值白名单重建。
+- 路径：媒体只服务 `journal/media/` 的真实路径（realpath + 包含校验，拒绝 junction/symlink）；响应流式发送并支持单段 Range（206 / 416），16MiB 上限不变。
+- 渲染：正文/caption 一律 textContent；SVG 在服务端净化的基础上，客户端再按标签 + 属性 + 值白名单重建；白名单与取值校验在 `assets/doodle-policy.js` 一份实现（服务端/客户端共用），逐字抖动有单条上限（200 字）与整页预算（1600 字）。
 - 字体：`assets/journal-hand.woff2`（悠哉子集，按 OFL §3 改名 `JournalHand`；许可见 `assets/Yozai-OFL.txt` 与 `assets/FONT-NOTICE.md`）。贤二体不打包，只做本机字体的优先回退。
 - 测试：`scripts/test-page.mjs`、`scripts/test-webserver.mjs`、`scripts/test-peek.mjs`；`scripts/preview-page.mjs` 是开发预览。
 - 验收：`npm test` / `npm run check`；真实 web profile 上确认 `/journal`、assets、媒体、peek 与 Host/Origin 行为。

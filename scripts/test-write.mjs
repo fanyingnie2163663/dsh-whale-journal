@@ -204,6 +204,23 @@ try {
       fs.rmSync(pruneDir, { recursive: true, force: true });
     }
   }
+  console.log('\n## 坏照片元数据不留孤儿文件');
+  {
+    const metaDir = fs.mkdtempSync(path.join(os.tmpdir(), 'journal-write-meta-'));
+    try {
+      const photo = path.join(metaDir, 'p.jpg');
+      fs.writeFileSync(photo, Buffer.from([0xff, 0xd8, 0xff, 0, 4]));
+      const r = writeJournal(
+        { ...cfg, dir: metaDir },
+        { text: '坏照片锚点。', scope: 'group:100000001', date: '2026-11-07', photos: [{ path: photo, anchor: 'x', side: 'diagonal' }] },
+        { now: 1793592000000 }
+      );
+      ok(r.entry && r.dropped.photos.length === 1, '非法 side 的照片被丢弃');
+      ok(mediaFiles(metaDir).length === 0, '导入后校验失败的照片被回滚，不留孤儿');
+    } finally {
+      fs.rmSync(metaDir, { recursive: true, force: true });
+    }
+  }
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
 }

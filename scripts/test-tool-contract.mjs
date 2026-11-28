@@ -113,6 +113,8 @@ console.log('\n## index.js 结构（缺宿主 peer 依赖，只读源码做静�
   ok(!/name: 'journal_/.test(src), '7 个工具规格已移出 index.js');
   ok((src.match(/\.min\(1\)/g) ?? []).length === 3, '三个数值 Config 有 .min(1) 下限');
   ok(src.includes("'journal-web'"), 'webServer effect 带 label');
+  ok(src.includes('assertTimeZone(cfg.timezone)'), 'apply 在加载期校验 timezone');
+  ok(/createJournalHandler\(\{[^}]*timeZone/.test(src), 'web handler 透传配置时区');
 }
 
 console.log(`\n结果：${pass} 通过，${fail} 失败`);

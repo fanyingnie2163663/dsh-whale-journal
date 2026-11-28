@@ -4,13 +4,9 @@
 // navDates 等纯函数会被 scripts/test-webserver.mjs import 做单测，
 // 因此 DOM 只在 hasDom 时读取；没有 document 的 Node 里也能安全加载本模块。
 
+import { ALLOWED_ATTRS, ALLOWED_TAGS, attrValueOk } from './doodle-policy.js';
+
 const NS = 'http://www.w3.org/2000/svg';
-const ALLOWED_TAGS = new Set(['path', 'circle', 'line', 'polyline', 'polygon', 'ellipse']);
-const ALLOWED_ATTRS = new Set([
-  'd', 'cx', 'cy', 'r', 'x1', 'y1', 'x2', 'y2', 'points',
-  'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin',
-  'transform', 'opacity'
-]);
 
 const hasDom = typeof document !== 'undefined';
 const sheet = hasDom ? document.getElementById('sheet') : null;
@@ -43,10 +39,30 @@ function rng(seed) {
   };
 }
 
+// 逐字抖动有成本：单条最多 JITTER_MAX_CHARS 个 span，整页最多 PAGE_JITTER_BUDGET 个；
+// 超出的文字按普通文本渲染（可读性不变，低端机/大日子不再卡死）。
+export const JITTER_MAX_CHARS = 200;
+export const PAGE_JITTER_BUDGET = 1600;
+let jitterBudget = PAGE_JITTER_BUDGET;
+
+function plainText(text) {
+  const fragment = document.createDocumentFragment();
+  String(text).split('\n').forEach((part, index) => {
+    if (index > 0) fragment.append(document.createElement('br'));
+    if (part) fragment.append(document.createTextNode(part));
+  });
+  return fragment;
+}
+
 function jitter(text, seed, strength = 0.72) {
+  const chars = [...String(text)];
+  const budget = Math.max(0, Math.min(chars.length, JITTER_MAX_CHARS, jitterBudget));
+  jitterBudget -= budget;
+  if (budget <= 0) return plainText(text);
   const random = rng(seed);
   const fragment = document.createDocumentFragment();
-  for (const ch of text) {
+  for (let i = 0; i < budget; i += 1) {
+    const ch = chars[i];
     if (ch === '\n') {
       fragment.append(document.createElement('br'));
       continue;
@@ -60,35 +76,8 @@ function jitter(text, seed, strength = 0.72) {
     span.textContent = ch;
     fragment.append(span);
   }
+  if (chars.length > budget) fragment.append(plainText(chars.slice(budget).join('')));
   return fragment;
-}
-
-const HEX_COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
-const NUMERIC_ATTRS = new Set(['cx', 'cy', 'r', 'x1', 'y1', 'x2', 'y2']);
-// 与 lib/sanitize.js 的服务端白名单保持一致：SVG 数字允许前导 +。
-const NUMERIC = /^[+-]?\d+(?:\.\d+)?$/;
-const PATH_DATA = /^[MmLlHhVvCcSsQqTtAaZz0-9.,\s+-]+$/;
-const POINTS = /^[0-9.,\s+-]+$/;
-const TRANSFORM = /^(?:translate|rotate|scale)\(\s*[0-9.,\s+-]+\s*\)(?:\s+(?:translate|rotate|scale)\(\s*[0-9.,\s+-]+\s*\))*$/;
-
-function attrValueOk(name, value) {
-  if (name === 'd') return PATH_DATA.test(value);
-  if (name === 'points') return POINTS.test(value);
-  if (name === 'fill') return value === 'none' || HEX_COLOR.test(value);
-  if (name === 'stroke') return value === 'currentColor' || HEX_COLOR.test(value);
-  if (name === 'stroke-width') {
-    const n = Number(value);
-    return Number.isFinite(n) && n >= 0.5 && n <= 3;
-  }
-  if (name === 'stroke-linecap') return ['butt', 'round', 'square'].includes(value);
-  if (name === 'stroke-linejoin') return ['miter', 'round', 'bevel'].includes(value);
-  if (name === 'transform') return TRANSFORM.test(value);
-  if (name === 'opacity') {
-    const n = Number(value);
-    return Number.isFinite(n) && n >= 0 && n <= 1;
-  }
-  if (NUMERIC_ATTRS.has(name)) return NUMERIC.test(value);
-  return false;
 }
 
 function buildDoodle(doodle) {
@@ -276,6 +265,7 @@ async function loadDay(date) {
   if (pickerEl) pickerEl.value = date;
 
   sheet.replaceChildren();
+  jitterBudget = PAGE_JITTER_BUDGET;
   if (!day.entries.length) {
     renderEmpty('这一天没有日记。');
     updateNav();

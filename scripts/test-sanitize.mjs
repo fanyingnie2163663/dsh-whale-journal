@@ -1,6 +1,8 @@
 // 简笔画 SVG 自检：白名单、脚本/事件/href/style/url 拒绝、长度与元数据校验。
 // 运行：node scripts/test-sanitize.mjs
+import fs from 'node:fs';
 import { sanitizeDoodle } from '../lib/sanitize.js';
+import { ALLOWED_TAGS } from '../assets/doodle-policy.js';
 
 let pass = 0;
 let fail = 0;
@@ -88,6 +90,30 @@ console.log('\n## 边界');
   );
   ok(sanitizeDoodle({ svg: '<path d="M0 0"/>', anchor: '' }).ok === false, '拒绝空 anchor');
   ok(sanitizeDoodle({ svg: '<path d="M0 0"/>', anchor: 'a', side: 'top' }).ok === false, '拒绝坏 side');
+}
+
+console.log('\n## 命名色与共享策略');
+{
+  ok(
+    sanitizeDoodle({ svg: '<path d="M0 0" stroke="red"/>', anchor: 'a' }).ok === true,
+    '接受常见命名色（stroke="red"）'
+  );
+  ok(
+    sanitizeDoodle({ svg: '<circle cx="1" cy="1" r="1" fill="PaleGreen"/>', anchor: 'a' }).ok === true,
+    '命名色大小写不敏感'
+  );
+  ok(
+    sanitizeDoodle({ svg: '<path d="M0 0" fill="rgb(0,0,0)"/>', anchor: 'a' }).ok === false,
+    '仍拒绝函数式颜色 rgb()'
+  );
+  ok(
+    sanitizeDoodle({ svg: '<path d="M0 0" fill="var(--x)"/>', anchor: 'a' }).ok === false,
+    '仍拒绝 var()'
+  );
+  ok(ALLOWED_TAGS.has('path') && ALLOWED_TAGS.size === 6, '白名单来自共享策略模块');
+  const journalSrc = fs.readFileSync(new URL('../assets/journal.js', import.meta.url), 'utf8');
+  ok(!journalSrc.includes('const ALLOWED_TAGS'), '页面不再重复定义白名单（单一来源）');
+  ok(journalSrc.includes("from './doodle-policy.js'"), '页面 import 共享策略');
 }
 
 console.log(`\n结果：${pass} 通过，${fail} 失败`);

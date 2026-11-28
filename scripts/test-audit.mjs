@@ -146,6 +146,41 @@ try {
     ok(elapsed < 1500, '800 条审计耗时 ' + Math.round(elapsed) + 'ms < 1500ms（防每对重建 gram 的回归）');
     ok(r.summary.duplicatePairs > 0, '大数据集仍能算出重复');
   }
+  console.log('\n## 归档目录读取错误不再静默');
+  {
+    const badRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'journal-audit-bad-'));
+    try {
+      const asFile = path.join(badRoot, 'not-a-dir');
+      fs.writeFileSync(asFile, 'x', 'utf8');
+      let listError = null;
+      try { listTranscriptDays(asFile); } catch (e) { listError = e; }
+      ok(listError !== null, 'listTranscriptDays 对非 ENOENT 错误抛错');
+      ok(/读取消息归档目录失败/.test(listError?.message ?? ''), '错误信息说明是归档目录读取失败');
+      let auditError = null;
+      try { auditEntries(entries, { transcriptDir: asFile }); } catch (e) { auditError = e; }
+      ok(auditError !== null, 'auditEntries 不再把读错误降级成 refs 全失效');
+      ok(listTranscriptDays(path.join(badRoot, 'missing')).length === 0, '目录不存在仍返回空（ENOENT 不算错误）');
+    } finally {
+      fs.rmSync(badRoot, { recursive: true, force: true });
+    }
+  }
+  console.log('\n## 跨天引用与 strictDate');
+  {
+    const secondDay = { ...msg(10, GROUP, '第二天的消息'), day: '2026-11-02' };
+    fs.writeFileSync(path.join(dir, '2026-11-02.jsonl'), JSON.stringify(secondDay) + '\n', 'utf8');
+    const crossDay = [{ id: 'x1', date: '2026-11-02', scope: GROUP, text: '引用了前一天。', refs: [1], status: 'active' }];
+    const loose = auditEntries(crossDay, { transcriptDir: dir });
+    ok(loose.rows[0].status === 'grounded', '默认允许跨天回查');
+    ok(JSON.stringify(loose.rows[0].resolvedDays) === '["2026-11-01"]', '行里给出 refs 命中的日期');
+    const strict = auditEntries(crossDay, { transcriptDir: dir, strictDate: true });
+    ok(strict.rows[0].status === 'refs-unresolved', 'strictDate 下跨天引用判失效');
+    ok(strict.summary.strictDate === true, 'summary 标出 strictDate 模式');
+    const sameDay = auditEntries(
+      [{ id: 'x2', date: '2026-11-02', scope: GROUP, text: '引用当天。', refs: [10], status: 'active' }],
+      { transcriptDir: dir, strictDate: true }
+    );
+    ok(sameDay.rows[0].status === 'grounded', 'strictDate 下当天引用正常');
+  }
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
 }

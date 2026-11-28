@@ -7,7 +7,7 @@
 给陪伴型 agent 的**日记 / 叙事记忆**插件。它不是再存一份聊天记录，而是让 agent 每天写几句「自己视角」的话，
 每句话尽量能回指到当天的消息；句子旁边可以有一笔简笔画、一张照片。
 
-![日记页](https://cdn.jsdelivr.net/gh/fanyingnie2163663/dsh-whale-journal@v0.1.4/docs/images/journal-page.png)
+![日记页](https://cdn.jsdelivr.net/gh/fanyingnie2163663/dsh-whale-journal@v0.1.5/docs/images/journal-page.png)
 
 <sub>只读的 `/journal` 页面。图里的日记是 `scripts/preview-page.mjs` 生成的合成数据，不是真实聊天。</sub>
 
@@ -49,7 +49,7 @@ node scripts/preview-page.mjs # 起 /journal 页面，用合成日记 + 简笔�
 | `journal_read` | 读最近的日记（按 scope / 日期过滤） | 否 |
 | `journal_search` | 按关键词搜日记 | 否 |
 | `journal_digest` | 取某天某 scope 的素材：带 seq 的消息 + 最近日记 + 写作规则 | 否 |
-| `journal_audit` | 接地审计：refs 能否在消息归档里回查、重复、数字 token | 否 |
+| `journal_audit` | 接地审计：refs 能否在消息归档里回查、重复、数字 token；`strictDate` 要求命中当天 | 否 |
 | `journal_peek` | 读取「被偷看」的只读事实（次数 / 按天 / 上次时间） | 否 |
 | `journal_archive` | 归档（软删除，可回滚） | 是 |
 
@@ -116,12 +116,12 @@ Web profile 里会挂一个只读页面（headless / SDK profile 没有这个路
 ## 开发
 
 ```sh
-npm test        # 全套单测：scripts/test-all.mjs 顺序跑，441 条断言（以汇总为准），不联网
+npm test        # 全套单测：scripts/test-all.mjs 顺序跑，509 条断言（以汇总为准），不联网
 npm run check   # ENTRY 静态检查（需 dsh-standards；未安装时打印 SKIP 并 exit 0，不算通过）
 npm run verify  # 上面两个一起跑
 ```
 
-测试文件缺失时汇总器记 SKIP、不中断其他测试；任一失败 exit 1。
+测试清单里的文件缺失视为失败；任一测试文件失败 exit 1。
 
 ## 路线图
 
